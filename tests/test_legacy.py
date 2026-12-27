@@ -1,68 +1,55 @@
 """Tests for calendar_cli.legacy."""
 from types import SimpleNamespace
-from unittest import mock
 
+import caldav
 import pytest
-import vobject
+from icalendar import Calendar
 
 from calendar_cli.legacy import todo_complete
 
-
-class _FakeTask:
-    def __init__(self, ical_text):
-        self.instance = vobject.readOne(ical_text)
-        self.saved = False
-        self.completed = False
-        self.copies = []
-
-    def copy(self):
-        copied = _FakeTask(self.instance.serialize())
-        self.copies.append(copied)
-        return copied
-
-    def save(self):
-        self.saved = True
-
-    def complete(self):
-        self.completed = True
+TASK = """BEGIN:VCALENDAR
+VERSION:2.0
+PRODID:-//calendar-cli//tests//EN
+BEGIN:VTODO
+UID:recurring-task
+DTSTAMP:20260101T120000Z
+DTSTART:20260101T120000Z
+SUMMARY:Recurring task
+RRULE:{}
+STATUS:NEEDS-ACTION
+END:VTODO
+END:VCALENDAR
+"""
 
 
-def _make_recurring_vtodo(rrule):
-    return (
-        "BEGIN:VCALENDAR\r\n"
-        "VERSION:2.0\r\n"
-        "BEGIN:VTODO\r\n"
-        "UID:test-recurring-uid\r\n"
-        "SUMMARY:Recurring task\r\n"
-        "DTSTART:20260101T120000\r\n"
-        f"RRULE:{rrule}\r\n"
-        "END:VTODO\r\n"
-        "END:VCALENDAR\r\n"
-    )
+@pytest.mark.parametrize(
+    ("rrule", "remaining_rrule"),
+    [
+        ("FREQ=DAILY", "FREQ=DAILY"),
+        ("FREQ=DAILY;COUNT=3", "FREQ=DAILY;COUNT=2"),
+        ("FREQ=DAILY;COUNT=1", None),
+    ],
+)
+def test_todo_complete_recurring(monkeypatch, rrule, remaining_rrule):
+    calendar = caldav.Calendar(url="https://calendar.example/tasks/")
+    task = caldav.Todo(data=TASK.format(rrule), parent=calendar)
+    saved = {}
 
+    def save(self, *args, **kwargs):
+        todo = Calendar.from_ical(self.data).walk("VTODO")[0]
+        saved[str(todo["UID"])] = todo
 
-class TestTodoCompleteRecurring:
-    @pytest.mark.parametrize(
-        ("initial_rrule", "expected_rrule"),
-        [
-            ("FREQ=DAILY;COUNT=3", "FREQ=DAILY;COUNT=2"),
-            ("FREQ=DAILY;COUNT=5;INTERVAL=2", "FREQ=DAILY;COUNT=4;INTERVAL=2"),
-            ("FREQ=DAILY", "FREQ=DAILY"),
-        ],
-    )
-    def test_updates_rrule_count_and_completes_copy(self, initial_rrule, expected_rrule):
-        task = _FakeTask(_make_recurring_vtodo(initial_rrule))
-        args = SimpleNamespace(nocaldav=False)
+    monkeypatch.setattr(caldav.Todo, "save", save)
+    monkeypatch.setattr("calendar_cli.legacy.todo_select", lambda *args: [task])
+    todo_complete(None, SimpleNamespace(nocaldav=False))
 
-        with mock.patch("calendar_cli.legacy.todo_select", return_value=[task]):
-            todo_complete(None, args)
-
-        assert task.saved is True
-        assert task.completed is False
-        assert task.instance.vtodo.rrule.value == expected_rrule
-        assert task.instance.vtodo.recurrence_id.params["RANGE"] == ["THISANDFUTURE"]
-
-        assert len(task.copies) == 1
-        completed_copy = task.copies[0]
-        assert completed_copy.completed is True
-        assert not hasattr(completed_copy.instance.vtodo, "rrule")
+    original = saved.pop("recurring-task")
+    if remaining_rrule is None:
+        assert original["STATUS"] == "COMPLETED"
+        assert not saved
+    else:
+        assert original["STATUS"] == "NEEDS-ACTION"
+        assert original["RRULE"].to_ical().decode() == remaining_rrule
+        (completed,) = saved.values()
+        assert completed["STATUS"] == "COMPLETED"
+        assert "RRULE" not in completed

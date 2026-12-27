@@ -10,9 +10,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Fixed
-- `todo_complete()` no longer crashes when completing a recurring `VTODO`
-  whose `RRULE` contains `COUNT=`
-  (https://github.com/PyCalendar/calendar-cli/issues/120).
+- `todo complete` no longer crashes on a recurring task
+  (https://github.com/PyCalendar/calendar-cli/issues/120). The caldav library
+  handles the recurrence now: it saves a completed copy of the task and moves
+  the recurring task to its next occurrence.
+
+### Changed
+- caldav 1.1.1 or newer is required.
 
 ## [1.0.3] - 2026-06-26
 
