@@ -681,7 +681,12 @@ def todo_complete(caldav_conn, args):
                 remaining_task.instance.vtodo.rrule
                 count_search = re.search(r'COUNT=(\d+)', completed_task.instance.vtodo.rrule.value)
                 if count_search:
-                    remaining_task.instance.vtodo.rrule.value = re.replace(r'COUNT=(\d+)', 'COUNT=%d' % int(count_search.group(1))-1)
+                    new_count = int(count_search.group(1)) - 1
+                    remaining_task.instance.vtodo.rrule.value = re.sub(
+                        r'COUNT=(\d+)',
+                        'COUNT=%d' % new_count,
+                        remaining_task.instance.vtodo.rrule.value,
+                    )
                 remaining_task.save()
 
                 ## the completed task should have recurrence id set to current time
